@@ -116,6 +116,7 @@ export type GitBranchPullRequest = NonNullable<VcsStatusResult["pr"]> & {
   readonly updatedAt: string | null;
   readonly closedAt?: string | null;
   readonly mergedAt?: string | null;
+  readonly mergeNotBefore?: string;
   readonly headSha?: string | null;
 };
 
@@ -233,6 +234,7 @@ interface PullRequestInfo extends OpenPrInfo, PullRequestHeadRemoteInfo {
   isDraft?: boolean;
   closedAt?: string | null;
   mergedAt?: string | null;
+  mergeNotBefore?: string;
   updatedAt: Option.Option<DateTime.Utc>;
   headSha?: string | undefined;
 }
@@ -461,6 +463,7 @@ function toPullRequestInfo(summary: ChangeRequest): PullRequestInfo {
     ...(summary.isDraft === true ? { isDraft: true } : {}),
     closedAt: summary.closedAt ?? null,
     mergedAt: summary.mergedAt ?? null,
+    ...(summary.mergeNotBefore ? { mergeNotBefore: summary.mergeNotBefore } : {}),
     updatedAt: summary.updatedAt,
     ...(summary.isCrossRepository !== undefined
       ? { isCrossRepository: summary.isCrossRepository }
@@ -2900,6 +2903,7 @@ export const make = Effect.gen(function* () {
       ...toStatusPr(latest),
       closedAt: latest.closedAt ?? null,
       mergedAt: latest.mergedAt ?? null,
+      ...(latest.mergeNotBefore ? { mergeNotBefore: latest.mergeNotBefore } : {}),
       headSha: latest.headSha ?? null,
       // Hosting CLIs may target upstream; the PR URL identifies its actual repository.
       repositoryKey: pullRequestRepositoryKey(latest.url),

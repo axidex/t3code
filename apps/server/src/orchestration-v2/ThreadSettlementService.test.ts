@@ -436,6 +436,15 @@ describe("resolveAutoSettlementAt", () => {
       },
       stack: null,
     });
+    const observed = link(3, at(-90 * 60 * 1_000), at(-40 * 60 * 1_000));
+    const withoutMergeTime = {
+      ...observed,
+      snapshot: {
+        ...observed.snapshot,
+        mergedAt: null,
+        mergeNotBefore: observed.snapshot.mergedAt,
+      },
+    };
     const recorded = link(1, at(-50 * 60 * 1_000), at(-55 * 60 * 1_000));
     const input = {
       thread: shell({
@@ -454,10 +463,20 @@ describe("resolveAutoSettlementAt", () => {
         ...input,
         thread: {
           ...input.thread,
-          pullRequests: [recorded, link(2, at(-90 * 60 * 1_000), at(-40 * 60 * 1_000))],
+          pullRequests: [recorded, withoutMergeTime],
         },
       }),
     ).toEqual(at(-45 * 60 * 1_000));
+    expect(
+      ThreadSettlementService.resolveAutoSettlementAt({
+        ...input,
+        thread: {
+          ...input.thread,
+          latestUserAuthoredMessageAt: at(-30 * 60 * 1_000),
+          pullRequests: [withoutMergeTime],
+        },
+      }),
+    ).toBeNull();
   });
 });
 

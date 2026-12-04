@@ -37,6 +37,34 @@ export const actor = (user: typeof User.Type | undefined): PullRequestActor | nu
   user ? { login: user.slug, name: null, avatarUrl: null } : null;
 export const sourceRepository = (pull: typeof Pull.Type) =>
   pull.source.label.slice(0, pull.source.label.indexOf(":"));
+// A mutable PR update time cannot establish when it merged. Remember reads that preceded it.
+export function makeMergeEvidence() {
+  const lowerBounds = new Map<string, number>();
+  const keyOf = (frontend: string, repository: string, number: number) =>
+    JSON.stringify([frontend, repository, number]);
+  const record = (key: string, instant: number) => {
+    const bound = Math.max(lowerBounds.get(key) ?? -Infinity, instant);
+    lowerBounds.delete(key);
+    lowerBounds.set(key, bound);
+    if (lowerBounds.size > 4096) lowerBounds.delete(lowerBounds.keys().next().value!);
+    return bound;
+  };
+  return {
+    observe(pull: typeof Pull.Type, frontend: string, repository: string, readStartedAt: number) {
+      const key = keyOf(frontend, repository, Number(pull.slug));
+      if (pull.status !== "merged")
+        return DateTime.formatIso(DateTime.makeUnsafe(record(key, readStartedAt)));
+      const bound = lowerBounds.get(key);
+      return bound === undefined || Date.parse(pull.created_at) > bound
+        ? pull.created_at
+        : DateTime.formatIso(DateTime.makeUnsafe(bound));
+    },
+    merged(frontend: string, repository: string, number: number, startedAt: number) {
+      record(keyOf(frontend, repository, number), startedAt);
+    },
+  };
+}
+
 export function changeRequest(
   pull: typeof Pull.Type,
   repository: string,

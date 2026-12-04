@@ -4,6 +4,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as TestHost from "@t3tools/source-control-testing/TestSourceControlHost";
 import * as SourceCraftCli from "./SourceCraftCli.ts";
+import { makeMergeEvidence } from "./sourceCraftJson.ts";
 import * as Provider from "./SourceCraftSourceControlProvider.ts";
 import { definition } from "../shared/definition.ts";
 
@@ -27,7 +28,7 @@ const setup = (
   frontend = "https://sourcecraft.dev",
   git = "git.sourcecraft.dev",
 ) =>
-  Provider.make.pipe(
+  Provider.make(makeMergeEvidence()).pipe(
     Effect.provide(
       Layer.mergeAll(
         Layer.succeed(SourceCraftCli.SourceCraftCli, {

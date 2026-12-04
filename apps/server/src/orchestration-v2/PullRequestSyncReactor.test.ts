@@ -1046,6 +1046,34 @@ describe("PullRequestSyncReactor", () => {
     }),
   );
 
+  it.effect("preserves evidence from an open SourceCraft snapshot across a server restart", () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(Date.parse(NOW));
+      const lastOpen = "2026-08-27T18:00:00.000Z";
+      const fixture = yield* makeHarness({
+        snapshot: makeSnapshot([
+          makeThread("linked", { pullRequests: [makeLink(1, { mergeNotBefore: lastOpen })] }),
+        ]),
+        summary: (input) =>
+          Effect.succeed(
+            makeSummary(input, {
+              provider: SourceControlProviderKind.make("sourcecraft"),
+              state: "merged",
+              mergedAt: null,
+              mergeNotBefore: "2026-08-01T00:00:00.000Z",
+              updatedAt: NOW,
+            }),
+          ),
+      });
+      yield* Effect.gen(function* () {
+        yield* startAndSweep(fixture);
+        const snapshot = (yield* Ref.get(fixture.syncCommands)).at(-1)?.snapshot;
+        assert.strictEqual(snapshot?.mergedAt, null);
+        assert.strictEqual(snapshot?.mergeNotBefore, lastOpen);
+      }).pipe(Effect.provide(fixture.layer));
+    }),
+  );
+
   it.effect("re-reads a merged pull request until the host supplies its merge time", () =>
     Effect.gen(function* () {
       yield* TestClock.setTime(Date.parse(NOW));
@@ -1842,6 +1870,7 @@ describe("PullRequestSyncReactor", () => {
   it.effect.each([
     "gh pr merge 7 --squash 2>&1 | tail -3",
     "cafe pr merge 7 --squash",
+    "src pr merge 7",
     "az repos pr update --id 7 --status completed",
   ])("reads open links fresh only for a thread that ran `%s`", (mergeCommand) =>
     Effect.gen(function* () {

@@ -1,4 +1,5 @@
 import { SourceControlProviderError, SourceControlProviderKind } from "@t3tools/contracts";
+import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Schema from "effect/Schema";
@@ -12,7 +13,9 @@ import { definition } from "../shared/definition.ts";
 const isCliError = Schema.is(SourceCraftCli.SourceCraftCliError);
 const encodeBranch = Schema.encodeEffect(Schema.fromJsonString(Schema.String));
 
-export const make = Effect.gen(function* () {
+export const make = Effect.fn("SourceCraftSourceControlProvider.make")(function* (
+  mergeEvidence: ReturnType<typeof Json.makeMergeEvidence>,
+) {
   const api = yield* SourceCraftCli.SourceCraftCli;
   const host = yield* SourceControlHost.SourceControlHost;
   const fs = yield* FileSystem.FileSystem;
@@ -149,8 +152,12 @@ export const make = Effect.gen(function* () {
     ),
     getChangeRequest: Effect.fn("SourceCraftSourceControlProvider.getChangeRequest")(
       function* (input) {
+        const startedAt = yield* Clock.currentTimeMillis;
         const { repository, pull, frontend } = yield* getPull(input);
-        return Json.changeRequest(pull, repository, frontend);
+        return {
+          ...Json.changeRequest(pull, repository, frontend),
+          mergeNotBefore: mergeEvidence.observe(pull, frontend, repository, startedAt),
+        };
       },
     ),
     listChangeRequests: Effect.fn("SourceCraftSourceControlProvider.listChangeRequests")(
@@ -171,13 +178,17 @@ export const make = Effect.gen(function* () {
             filter: `source_branch=${quotedBranch}`,
             ...(token ? { page_token: token } : {}),
           });
+          const startedAt = yield* Clock.currentTimeMillis;
           const page = yield* read(
             input.cwd,
             { path: `${Json.repositoryPath(repository)}/pulls?${query}` },
             Json.Pulls,
           );
           for (const pull of page.pull_requests) {
-            const value = Json.changeRequest(pull, repository, frontend);
+            const value = {
+              ...Json.changeRequest(pull, repository, frontend),
+              mergeNotBefore: mergeEvidence.observe(pull, frontend, repository, startedAt),
+            };
             if (
               value.headRefName === branch &&
               (input.state === "all" || value.state === input.state) &&

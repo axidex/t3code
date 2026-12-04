@@ -1,4 +1,5 @@
 import type { PullRequestCapabilities, PullRequestViewerPermissions } from "@t3tools/contracts";
+import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
@@ -79,7 +80,9 @@ const Files = Schema.Struct({
 const pullPath = (input: ProviderRepositoryRef & { number: number }) =>
   `${Json.repositoryPath(input.repository)}/pulls/${input.number}`;
 
-export const make = Effect.gen(function* () {
+export const make = Effect.fn("SourceCraftPullRequestProvider.make")(function* (
+  mergeEvidence: ReturnType<typeof Json.makeMergeEvidence>,
+) {
   const api = yield* SourceCraftCli.SourceCraftCli;
   const request = (input: { host?: string } & SourceCraftCli.Request) =>
     api.request(input).pipe(
@@ -182,6 +185,18 @@ export const make = Effect.gen(function* () {
     );
   const updateComment = (input: ProviderRepositoryRef, id: string, body: unknown) =>
     write({ ...input, path: `/pull_comments/id:${encodeURIComponent(id)}`, method: "PATCH", body });
+  const readPull = Effect.fn("SourceCraftPullRequestProvider.readPull")(function* (
+    input: ProviderRepositoryRef & { number: number },
+  ) {
+    const { frontend } = yield* environment(input.cwd);
+    const startedAt = yield* Clock.currentTimeMillis;
+    const pull = yield* read({ ...input, path: pullPath(input) }, Json.Pull);
+    return {
+      pull,
+      frontend,
+      mergeNotBefore: mergeEvidence.observe(pull, frontend, input.repository, startedAt),
+    };
+  });
   const getChecks = (input: ProviderRepositoryRef & { number: number }) =>
     read({ ...input, path: `${pullPath(input)}/merge-checks` }, Checks);
   const checks = (value: typeof Checks.Type) => [
@@ -252,6 +267,7 @@ export const make = Effect.gen(function* () {
       read({ ...input, path: "/user" }, Json.Profile).pipe(Effect.map((p) => p.username)),
     listChangeRequests: Effect.fn("SourceCraftPullRequestProvider.listChangeRequests")(
       function* (input) {
+        const startedAt = yield* Clock.currentTimeMillis;
         const { frontend } = yield* environment(input.cwd);
         const query = new URLSearchParams({
           page_size: String(Math.min(100, Math.max(1, input.limit))),
@@ -275,6 +291,7 @@ export const make = Effect.gen(function* () {
             )
             .map((p) => ({
               ...Json.summary(p, input.repository, frontend),
+              mergeNotBefore: mergeEvidence.observe(p, frontend, input.repository, startedAt),
               ...(input.involvement === "reviewing" ? { reviewRequestLogins: [input.viewer] } : {}),
             }))
             .filter(
@@ -306,14 +323,8 @@ export const make = Effect.gen(function* () {
     ),
     getChangeRequest: Effect.fn("SourceCraftPullRequestProvider.getChangeRequest")(
       function* (input) {
-        const { frontend } = yield* environment(input.cwd);
-        const [pull, status, stats, reviewers] = yield* Effect.all(
-          [
-            read({ ...input, path: pullPath(input) }, Json.Pull),
-            getChecks(input),
-            fileStats(input),
-            getReviewers(input),
-          ],
+        const [{ pull, frontend, mergeNotBefore }, status, stats, reviewers] = yield* Effect.all(
+          [readPull(input), getChecks(input), fileStats(input), getReviewers(input)],
           { concurrency: 2 },
         );
         return {
@@ -323,6 +334,7 @@ export const make = Effect.gen(function* () {
           changedFiles: stats.files.length,
           additions: stats.files.reduce((sum, file) => sum + file.additions, 0),
           deletions: stats.files.reduce((sum, file) => sum + file.deletions, 0),
+          mergeNotBefore,
           mergedAt: null,
           closedAt: null,
           reviewers: reviewers.entries.map((r) => Json.actor(r.user)!),
@@ -347,11 +359,11 @@ export const make = Effect.gen(function* () {
     getFileStats: fileStats,
     getViewerPermissions: () => Effect.succeed(permissions),
     getChangeRequestChecks: (input) =>
-      Effect.all([getChecks(input), read({ ...input, path: pullPath(input) }, Json.Pull)], {
+      Effect.all([getChecks(input), readPull(input)], {
         concurrency: 2,
       }).pipe(
-        Effect.map(([value, pull]) => ({
-          state: Json.changeRequest(pull, input.repository, `https://${input.host}`).state,
+        Effect.map(([value, { pull, frontend }]) => ({
+          state: Json.changeRequest(pull, input.repository, frontend).state,
           checks: checks(value),
         })),
       ),
@@ -400,6 +412,8 @@ export const make = Effect.gen(function* () {
       if (input.action === "merge")
         return Effect.gen(function* () {
           if (input.mergeMethod === "fast-forward") return yield* unsupported("fast-forward merge");
+          const { frontend } = yield* environment(input.cwd);
+          const startedAt = yield* Clock.currentTimeMillis;
           const operation = yield* read(
             {
               ...input,
@@ -446,6 +460,7 @@ export const make = Effect.gen(function* () {
               detail:
                 "SourceCraft did not complete the merge. Check merge requirements on SourceCraft.",
             });
+          mergeEvidence.merged(frontend, input.repository, input.number, startedAt);
         });
       const action = { ready: "publish", draft: "draft", close: "discard", reopen: "reopen" }[
         input.action as "ready" | "draft" | "close" | "reopen"

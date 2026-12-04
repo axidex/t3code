@@ -228,6 +228,7 @@ function snapshotFieldsOf(summary: PullRequestSummary): SnapshotFields {
     updatedAt: summary.updatedAt,
     closedAt: summary.closedAt ?? null,
     mergedAt: summary.mergedAt ?? null,
+    ...(summary.mergeNotBefore ? { mergeNotBefore: summary.mergeNotBefore } : {}),
     ...(summary.author === undefined ? {} : { author: summary.author }),
     ...(summary.additions === undefined ? {} : { additions: summary.additions }),
     ...(summary.deletions === undefined ? {} : { deletions: summary.deletions }),
@@ -239,12 +240,22 @@ function snapshotFieldsOf(summary: PullRequestSummary): SnapshotFields {
   };
 }
 
-// GitHub briefly returns unknown after base pushes; other hosts may mean a lasting condition.
-function withKnownMergeability(
+function withKnownSnapshotFields(
   previous: ThreadPullRequestSnapshot | null,
   fields: SnapshotFields,
   provider: PullRequestSummary["provider"],
 ): SnapshotFields {
+  // Older open snapshots still prove the merge occurred after that PR revision.
+  const previousBound =
+    previous?.mergeNotBefore ?? (previous?.state === "open" ? previous.updatedAt : null);
+  if (
+    fields.state === "merged" &&
+    fields.mergeNotBefore &&
+    previousBound &&
+    Date.parse(previousBound) > Date.parse(fields.mergeNotBefore)
+  )
+    return { ...fields, mergeNotBefore: previousBound };
+  // GitHub briefly returns unknown after base pushes; other hosts may mean a lasting condition.
   if (
     provider !== "github" ||
     fields.state !== "open" ||
@@ -276,6 +287,8 @@ function snapshotFieldsEqual(left: SnapshotFields, right: SnapshotFields): boole
     left.isDraft === right.isDraft &&
     left.updatedAt === right.updatedAt &&
     (left.closedAt ?? null) === (right.closedAt ?? null) &&
+    ((left.state === "open" && left.mergeNotBefore !== undefined) ||
+      left.mergeNotBefore === right.mergeNotBefore) &&
     (left.mergedAt ?? null) === (right.mergedAt ?? null) &&
     (left.author?.login ?? null) === (right.author?.login ?? null) &&
     avatarIdentity(left.author?.avatarUrl) === avatarIdentity(right.author?.avatarUrl) &&
@@ -383,10 +396,10 @@ export const make = Effect.gen(function* () {
     const sinceLastMs = last === undefined ? Number.POSITIVE_INFINITY : nowMs - last;
     if (missing.has(key)) return sinceLastMs >= SLOW_SYNC_INTERVAL_MS;
     if (retryStacks.has(key) || active.some((entry) => entry.link.snapshot === null)) return true;
-    // Merged snapshots without mergedAt cannot settle threads; reread slowly until supplied.
+    // Reread merged snapshots slowly until the host supplies timing evidence.
     const isFinal = ({ link: { snapshot } }: LinkEntry) =>
       snapshot?.state === "merged"
-        ? snapshot.mergedAt != null
+        ? snapshot.mergedAt != null || snapshot.mergeNotBefore != null
         : snapshot?.state === "closed" &&
           nowMs - Date.parse(snapshot.closedAt ?? "") >= CLOSED_FINAL_AFTER_MS;
     if (active.every(isFinal)) return false;
@@ -449,7 +462,7 @@ export const make = Effect.gen(function* () {
       provider: PullRequestSummary["provider"],
     ) {
       const { thread, link } = entry;
-      const fields = withKnownMergeability(link.snapshot, hostFields, provider);
+      const fields = withKnownSnapshotFields(link.snapshot, hostFields, provider);
       const nextStack = fetchedStack === null ? link.stack : fetchedStack.stack;
       const changed =
         link.snapshot === null ||
@@ -507,7 +520,10 @@ export const make = Effect.gen(function* () {
       // A held merged summary is served without asking the host, so a snapshot still missing its
       // merge time has to drop it or the slow-cadence re-read would hand back the same gap.
       const missingMergedAt = entries.some(
-        (entry) => entry.link.snapshot?.state === "merged" && entry.link.snapshot.mergedAt == null,
+        (entry) =>
+          entry.link.snapshot?.state === "merged" &&
+          entry.link.snapshot.mergedAt == null &&
+          entry.link.snapshot.mergeNotBefore == null,
       );
       // A stack retry reads past the cache, or it could get back the layer list it is retrying.
       const invalidated = refreshRequested || missingMergedAt || retryStacks.has(key);
@@ -535,7 +551,7 @@ export const make = Effect.gen(function* () {
             entry.link.snapshot === null ||
             !snapshotFieldsEqual(
               entry.link.snapshot,
-              withKnownMergeability(entry.link.snapshot, fields, summary.provider),
+              withKnownSnapshotFields(entry.link.snapshot, fields, summary.provider),
             ) ||
             (summary.stack !== undefined &&
               (entry.link.stack?.number ?? null) !== (summary.stack?.number ?? null)),

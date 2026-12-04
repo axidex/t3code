@@ -1792,6 +1792,7 @@ export const make = Effect.gen(function* () {
     ...(changeRequest.mergedAt === undefined && reply
       ? {}
       : { mergedAt: changeRequest.mergedAt ?? null }),
+    ...(changeRequest.mergeNotBefore ? { mergeNotBefore: changeRequest.mergeNotBefore } : {}),
     updatedAt: changeRequest.updatedAt,
     observedAt,
     ...(changeRequest.isDraft === undefined ? {} : { isDraft: changeRequest.isDraft }),
@@ -1926,6 +1927,9 @@ export const make = Effect.gen(function* () {
             updatedAt: changeRequest.updatedAt,
             observedAt,
             mergedAt: changeRequest.mergedAt,
+            ...(changeRequest.mergeNotBefore
+              ? { mergeNotBefore: changeRequest.mergeNotBefore }
+              : {}),
             closedAt: changeRequest.closedAt,
             reviewers: changeRequest.reviewers,
             labels: changeRequest.labels,
@@ -3365,6 +3369,7 @@ export const make = Effect.gen(function* () {
     baseBranch: detail.baseBranch,
     closedAt: detail.closedAt,
     mergedAt: detail.mergedAt,
+    ...(detail.mergeNotBefore ? { mergeNotBefore: detail.mergeNotBefore } : {}),
     updatedAt: detail.updatedAt,
     observedAt: detail.observedAt,
   });

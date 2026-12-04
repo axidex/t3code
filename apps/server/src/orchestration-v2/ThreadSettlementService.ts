@@ -42,8 +42,9 @@ import { QUIET_AFTER_MS, QUIET_SYNC_INTERVAL_MS } from "./PullRequestSyncReactor
 
 export interface SettlementPullRequest {
   readonly state: "open" | "closed" | "merged";
-  readonly closedAt?: string | null;
-  readonly mergedAt?: string | null;
+  readonly closedAt?: string | null | undefined;
+  readonly mergedAt?: string | null | undefined;
+  readonly mergeNotBefore?: string | undefined;
 }
 
 const DAY_MS = 24 * 60 * 60 * 1_000;
@@ -91,10 +92,16 @@ type SettlementPullRequestLink = NonNullable<
   ProjectionStore.ProjectionSettlementCandidate["pullRequests"]
 >[number];
 
+function terminalTimeBound(pullRequest: SettlementPullRequest) {
+  return pullRequest.state === "merged"
+    ? (pullRequest.mergedAt ?? pullRequest.mergeNotBefore)
+    : pullRequest.closedAt;
+}
+
 /** When the linked pull request merged or closed, or -Infinity if it has not. */
 function linkTerminalAtMs(link: SettlementPullRequestLink): number {
   const snapshot = link.snapshot;
-  const value = snapshot?.state === "merged" ? snapshot.mergedAt : snapshot?.closedAt;
+  const value = snapshot && terminalTimeBound(snapshot);
   const timestamp = Date.parse(value ?? "");
   return Number.isNaN(timestamp) ? Number.NEGATIVE_INFINITY : timestamp;
 }
@@ -146,7 +153,7 @@ function pullRequestSettles(
   if (pullRequest.state !== "closed" && (pullRequest.state !== "merged" || !autoSettleOnMerge)) {
     return false;
   }
-  const terminalAt = pullRequest.state === "merged" ? pullRequest.mergedAt : pullRequest.closedAt;
+  const terminalAt = terminalTimeBound(pullRequest);
   if (terminalAt == null) return false;
   const userAnchorMs = latestMillis([
     toMillis(thread.createdAt),
@@ -231,14 +238,7 @@ export function resolveAutoSettlementAt(input: {
     const latest = links.reduce((current, candidate) =>
       linkTerminalAtMs(candidate) > linkTerminalAtMs(current) ? candidate : current,
     );
-    pullRequest =
-      latest.snapshot === null
-        ? null
-        : {
-            state: latest.snapshot.state,
-            mergedAt: latest.snapshot.mergedAt ?? null,
-            closedAt: latest.snapshot.closedAt ?? null,
-          };
+    pullRequest = latest.snapshot;
   }
   if (!isAutoSettlementCandidate(thread, input.nowMs)) return null;
   const activityAtMs = threadActivityAtMs(thread);
@@ -560,11 +560,7 @@ export const make = Effect.gen(function* () {
         ) {
           quietOpenReadAt.set(readKey, nowMs);
         }
-        const terminal = {
-          state: summary.state,
-          closedAt: summary.closedAt ?? null,
-          mergedAt: summary.mergedAt ?? null,
-        } satisfies SettlementPullRequest;
+        const terminal: SettlementPullRequest = summary;
         const cwd = lookupCwdByThreadId.get(thread.id);
         if (summary.state !== "open" && thread.branch !== null && cwd !== undefined) {
           if (!(yield* wouldSettle(group, terminal))) return undefined;

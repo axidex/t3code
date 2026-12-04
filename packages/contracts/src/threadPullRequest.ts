@@ -43,6 +43,7 @@ export const ThreadPullRequestSnapshot = Schema.Struct({
   updatedAt: Schema.NullOr(IsoDateTime),
   syncedAt: IsoDateTime,
   closedAt: Schema.optional(Schema.NullOr(Schema.String)),
+  mergeNotBefore: Schema.optional(Schema.String),
   mergedAt: Schema.optional(Schema.NullOr(Schema.String)),
   author: Schema.optional(Schema.NullOr(PullRequestActor)),
   additions: Schema.optional(NonNegativeInt),
